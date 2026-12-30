@@ -533,7 +533,7 @@ function HudPanel({ panelRef, panels, onSelect, error, sizes, stretch }) {
       {[undefined, 'right'].map((side) => (
         <div key={side ?? 'left'} className={`hud-column ${side ?? 'left'}`}>
           {panels.filter((panel) => panel.side === side).map((panel) => (
-            <Panel key={panel.id} panel={panel} onSelect={onSelect} error={panel === panels[0] ? error : null} {...sizes[panel.id]} stretch={stretch} />
+            <Panel key={panel.id} panel={panel} onSelect={onSelect} error={panel.id === 'performance' ? error : null} {...sizes[panel.id]} stretch={stretch} />
           ))}
         </div>
       ))}

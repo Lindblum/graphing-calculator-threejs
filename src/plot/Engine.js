@@ -172,7 +172,7 @@ export class Engine {
   loadSky() {
     if (this.sky !== undefined) return;
     this.sky = null; // (till it's here)
-    new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}img/skybox.jpg`, (t) => {
+    new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}img/space.jpg`, (t) => {
       t.mapping = THREE.EquirectangularReflectionMapping;
       t.colorSpace = THREE.SRGBColorSpace;
       this.sky = t;
@@ -649,7 +649,7 @@ export class Engine {
     const { renderer: r, pen, ratio, size: { w, h }, sbs } = this;
     pen.setTransform(1, 0, 0, 1, 0, 0);
     pen.clearRect(0, 0, this.overlay.width, this.overlay.height);
-    const hovered = this.pointer && !this.pointers.size && this.solid ? this.hoverSolid() : null;
+    const hovered = this.options.labels && this.pointer && !this.pointers.size && this.solid ? this.hoverSolid() : null;
     const wide = sbs === 'half' ? w / 2 : w; // (each eye's part of the window)
     r.setScissorTest(Boolean(sbs));
     for (const eye of sbs ? [0, 1] : [null]) {
@@ -1069,7 +1069,8 @@ export class Engine {
   }
 
   drawLabels(hovered) {
-    if (this.options.labels) { if (this.solid) this.labelBox(); else this.labelPaper(); }
+    if (!this.options.labels) return; // (Numbers off: no coordinates either)
+    if (this.solid) this.labelBox(); else this.labelPaper();
     this.labelPoints();
     if (hovered) {
       const at = this.project(...hovered.point.toArray());
@@ -1103,16 +1104,19 @@ export class Engine {
       return;
     }
     const sign = (text, p, o) => labels.put(text, world.localToWorld(new THREE.Vector3(...p)), { color: this.ink, ...o });
-    if (this.options.labels) {
-      const { at, names, floor } = this.boxLabels(this.viewer());
-      AXES.forEach((n, a) => {
-        const each = (2 * this.half[a] * this.steps[a]) / (this.box[n][1] - this.box[n][0]);
-        const skip = Math.max(1, Math.ceil((a === 2 ? 0.45 : 0.8) / each));
-        for (const v of ticks(...this.box[n], this.steps[a])) if (Math.round(v / this.steps[a]) % skip === 0) sign(format(v, this.steps[a]), at[a](v * this.map[`k${n}`] - this.map[`o${n}`] * this.map[`k${n}`]));
-        const mid = at[a](0);
-        sign(names[a], a === 2 ? [mid[0] * 1.09, mid[1] * 1.09, 0] : [mid[0] * 1.13, mid[1] * 1.13, floor], { color: AXIS_COLORS[a], bold: true });
-      });
+    if (!this.options.labels) { // (Numbers off: no coordinates either)
+      this.found = null;
+      labels.end();
+      return;
     }
+    const { at, names, floor } = this.boxLabels(this.viewer());
+    AXES.forEach((n, a) => {
+      const each = (2 * this.half[a] * this.steps[a]) / (this.box[n][1] - this.box[n][0]);
+      const skip = Math.max(1, Math.ceil((a === 2 ? 0.45 : 0.8) / each));
+      for (const v of ticks(...this.box[n], this.steps[a])) if (Math.round(v / this.steps[a]) % skip === 0) sign(format(v, this.steps[a]), at[a](v * this.map[`k${n}`] - this.map[`o${n}`] * this.map[`k${n}`]));
+      const mid = at[a](0);
+      sign(names[a], a === 2 ? [mid[0] * 1.09, mid[1] * 1.09, 0] : [mid[0] * 1.13, mid[1] * 1.13, floor], { color: AXIS_COLORS[a], bold: true });
+    });
     for (const p of this.plots.values()) if (p.at?.every(Number.isFinite)) sign(this.describe(p.at), [mapX(this.map, p.at[0]), mapY(this.map, p.at[1]), mapZ(this.map, p.at[2]) + 0.4], {});
     // what's pointed at (looked for ten times a second: a fine surface has many triangles)
     const now = performance.now();

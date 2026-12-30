@@ -5,14 +5,14 @@
 //   target: { item: an equation's id } or { variable: its id, part: 'value', 'min', 'max', 'step' or 'speed' }
 import { COMPLEX_FUNCTIONS, FUNCTIONS } from './math/parse.js';
 
-const GREEK = [[/(?<![A-Za-z])theta(?![A-Za-z0-9_])/g, 'θ'], [/(?<![A-Za-z])phi(?![A-Za-z0-9_])/g, 'φ'], [/(?<![A-Za-z])pi(?![A-Za-z0-9_])/g, 'π'], [/(?<![A-Za-z])sqrt(?=[^A-Za-z])/g, '√'], [/<=/g, '≤'], [/>=/g, '≥']];
+const GREEK = [[/(?<![A-Za-z])theta(?![A-Za-z0-9_])/g, 'θ'], [/(?<![A-Za-z])phi(?![A-Za-z0-9_])/g, 'φ'], [/(?<![A-Za-z])pi(?![A-Za-z0-9_])/g, 'π'], [/(?<![A-Za-z])sqrt(?=[^A-Za-z])/g, '√'], [/(?<![A-Za-z])sum(?=\()/g, 'Σ'], [/(?<![A-Za-z])int(?=\()/g, '∫'], [/<=/g, '≤'], [/>=/g, '≥']];
 /** What's typed with its symbols for their names: θ for theta. */
 export const tidy = (s) => GREEK.reduce((q, [from, to]) => q.replace(from, to), s);
 
 const words = (s) => s.split(' ');
 const FN = [
   ['sin cos tan √', 'asin acos atan cbrt', 'ln log log2 exp', 'abs min max mod', 'floor ceil round if'],
-  ['sec csc cot sign', 'sinh cosh tanh gamma', 'asinh acosh atanh atan2', 're im arg conj', ''],
+  ['sec csc cot sign', 'sinh cosh tanh gamma', 'asinh acosh atanh atan2', 're im arg conj', 'Σ ∫'],
 ].map((page) => page.map((row) => words(row).filter(Boolean)));
 const LETTERS = ['q w e r t y u i o p', 'a s d f g h j k l _', 'z x c v b n m θ φ π'].map(words);
 const NUMBERS = ['7 8 9 ÷ ^', '4 5 6 × ²', '1 2 3 − (', '0 . , + )', '= < > ≤ ≥'].map(words);
@@ -40,7 +40,7 @@ const put = (t, s, back = 0) => {
   const before = tidy(t.text.slice(0, t.caret) + s.slice(0, s.length - back));
   return { ...t, text: before + s.slice(s.length - back) + t.text.slice(t.caret), caret: before.length, shift: false };
 };
-const isFunction = (n) => n === '√' || Object.hasOwn(FUNCTIONS, n) || Object.hasOwn(COMPLEX_FUNCTIONS, n);
+const isFunction = (n) => '√Σ∫'.includes(n) || Object.hasOwn(FUNCTIONS, n) || Object.hasOwn(COMPLEX_FUNCTIONS, n);
 
 /** `typing` after a key (its id without "key:"), or the caret put somewhere ("at:3"). */
 export function type(t, key) {
@@ -56,7 +56,7 @@ export function type(t, key) {
   if (key === 'back') {
     if (!before) return t;
     // (a function's name goes with its "(", and with an empty pair's ")")
-    const name = /([A-Za-z]+2?|√)\($/.exec(before)?.[1];
+    const name = /([A-Za-z]+2?|[√Σ∫])\($/.exec(before)?.[1];
     let n = 1;
     if (name) for (let i = 0; i < name.length; i++) if (isFunction(name.slice(i))) { n = name.length - i + 1; break; }
     const pair = before.endsWith('(') && after.startsWith(')');
@@ -86,7 +86,7 @@ export function keyboardPanel({ typing, title, problem, complex, missing = [], i
       key('Done', 3 * UNIT + 2 * KEY_GAP, { id: 'kb:done', primary: true })],
   ];
   const functions = page.map((row) => row.map((n) => key(n, FN_W, { disabled: Object.hasOwn(COMPLEX_FUNCTIONS, n) && !complex })));
-  if (more) functions[4] = [key('Functions', 4 * FN_W + 3 * KEY_GAP, { id: 'key:more' })];
+  if (more) functions[4] = [...functions[4], key('Functions', 2 * FN_W + KEY_GAP, { id: 'key:more' })];
   else functions[4] = [...functions[4].slice(0, 3), key('More', FN_W, { id: 'key:more' })];
   return {
     id: 'keyboard',

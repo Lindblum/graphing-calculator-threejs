@@ -1,13 +1,13 @@
 import { CONSTANTS, COMPLEX_FUNCTIONS, FUNCTIONS, MathError, bin, expand, names, normalize, parse, variable } from './parse.js';
 import { compileReal } from './real.js';
-import { compileComplex, glslSource, isReal } from './complex.js';
+import { compileComplex, glslBefore, glslSource, glslStart, isReal } from './complex.js';
 
 // What each typed line is, in a mode, and how to compute it. A line's plot is one of:
 //   curve    at(p, t, out)       `param`: the parameter's name (its range is the caller's)
 //   point    at(0, t, out)
 //   surface  at(p, q, t, out)    `params`: two names
 //   implicit g(x, y, z, t), 0 on it; `region` where > 0 is filled (2D); `strict`: its edge isn't in it
-//   domain   a complex function: `glsl`, `uniforms`, f(re, im) → [re, im]
+//   domain   a complex function: `glsl` (with `before` ahead of its function, `start` first in it), `uniforms`, f(re, im) → [re, im]
 // `out` takes Cartesian x, y, z. 2D plots leave z alone.
 
 export const COORDS = {
@@ -61,7 +61,7 @@ function splitDefinition(text, coords, sliders) {
 
 /**
  * items: [{ id, text }] and formulas: [{ id, name, text }] (names worked out from the rest) → Map id → { error?, missing: [names], deps: Set, plot?, value?(), definition?,
- * formula? (what the line would be as a formula) }
+ * formula? (what the line would be as a formula), check? (with a sum or an integral: sets `error` for the variables' values now) }
  * slots: Map variable name → index in `values` (t's among them).
  */
 export function analyze({ mode, system = 'spherical', items, formulas = [], slots, values }) {
@@ -144,7 +144,12 @@ export function analyze({ mode, system = 'spherical', items, formulas = [], slot
       if (result.missing.length) continue;
       result.deps = new Set([...used].filter((n) => !coords.includes(n) && slots.has(n)));
       if (line.formula && [...used].some((n) => coords.includes(n))) continue; // (another value at each place)
-      Object.assign(result, build(tree, { mode, system, slots, values, used }));
+      const troubles = []; // (each part with a sum or an integral: () => why it can't be worked out, or null)
+      Object.assign(result, build(tree, { mode, system, slots, values, used, troubles }));
+      if (troubles.length) {
+        result.check = () => { result.error = troubles.reduce((why, f) => why ?? f(), null) ?? undefined; };
+        result.check();
+      }
       if (def && !def.params) result.plot = null;
     } catch (e) {
       if (!(e instanceof MathError)) console.error(e);
@@ -175,12 +180,16 @@ function zeroOf(tree) {
   return { zero: gaps.length === 1 ? gaps[0] : { k: 'call', f: 'min', args: gaps }, region: true, strict: tree.ops.some((o) => o.length === 1) };
 }
 
-function build(tree, { mode, system, slots, values, used }) {
+function build(tree, { mode, system, slots, values, used, troubles }) {
   const coords = COORDS[mode];
-  const real = (n, args, replace) => compileReal(n, { args: [...args, 't'], names: replace, slots, values });
+  const real = (n, args, replace, over = args.length) => {
+    const f = compileReal(n, { args: [...args, 't'], names: replace, slots, values, over });
+    if (f.trouble) troubles.push(() => f.trouble(...args.map(() => 1), values[slots.get('t')]));
+    return f;
+  };
   const constant = ![...used].some((n) => coords.includes(n));
 
-  if (mode === 'complex') return buildComplex(tree, { slots, values, constant });
+  if (mode === 'complex') return buildComplex(tree, { slots, values, constant, troubles });
   if (constant && tree.k !== 'tuple' && tree.k !== 'cmp') {
     const f = real(tree, []);
     return { value: () => f(values[slots.get('t')]) };
@@ -191,7 +200,7 @@ function build(tree, { mode, system, slots, values, used }) {
     if (tree.xs.length !== size) fail(`A point here has ${size} coordinates`);
     const params = ['u', 'v'].filter((n) => used.has(n));
     if (!only(tree, ['u', 'v'], coords)) fail('Use u (and v in 3D) for a curve\'s or surface\'s parameter');
-    const fs = tree.xs.map((x) => real(x, ['u', 'v']));
+    const fs = tree.xs.map((x) => real(x, ['u', 'v'], undefined, params.length));
     const place = {
       planar: (a, b, c, o) => { o[0] = a; o[1] = b; },
       polar: (r, th, c, o) => { o[0] = r * Math.cos(th); o[1] = r * Math.sin(th); },
@@ -281,12 +290,16 @@ function spherical(r, th, ph, o) {
 }
 function cylindrical(r, th, z, o) { o[0] = r * Math.cos(th); o[1] = r * Math.sin(th); o[2] = z; }
 
-function buildComplex(tree, { slots, values, constant }) {
-  const compile = (n) => compileComplex(n, { slots, values });
+function buildComplex(tree, { slots, values, constant, troubles }) {
+  const compile = (n) => {
+    const f = compileComplex(n, { slots, values });
+    if (f.trouble) troubles.push(() => f.trouble({ z: [1, 1], x: [1, 0], y: [1, 0], u: [1, 0], t: [values[slots.get('t')], 0] }));
+    return f;
+  };
   if (tree.k === 'cmp') {
     const w = solvedFor(tree, 'w');
     const z = solvedFor(tree, 'z');
-    if (w) return buildComplex(w, { slots, values, constant: !has(w, COORDS.complex) });
+    if (w) return buildComplex(w, { slots, values, constant: !has(w, COORDS.complex), troubles });
     if (z) {
       if (has(z, ['x', 'y', 'w'])) fail('Use u for a curve\'s parameter: z = e^(iu)');
       return complexCurve(compile(z), names(z).has('u'));
@@ -315,8 +328,9 @@ function buildComplex(tree, { slots, values, constant }) {
     return complexCurve(f, true);
   }
   const uniforms = [];
-  const glsl = glslSource(tree, uniforms);
-  return { plot: { kind: 'domain', glsl, uniforms, f: (x, y) => f({ z: [x, y], x: [x, 0], y: [y, 0] }) } };
+  const lib = [];
+  const glsl = glslSource(tree, uniforms, lib);
+  return { plot: { kind: 'domain', glsl, before: glslBefore(lib), start: glslStart(lib), uniforms, f: (x, y) => f({ z: [x, y], x: [x, 0], y: [y, 0] }) } };
 }
 function complexCurve(f, moves) {
   const env = { u: [0, 0], t: [0, 0] };

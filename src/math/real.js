@@ -1,4 +1,4 @@
-import { CONSTANTS, MathError } from './parse.js';
+import { CONSTANTS, MathError, loops } from './parse.js';
 
 // Syntax tree → a JavaScript function of real numbers. The source is built only from the tree's
 // own node kinds (never from the typed text), so nothing typed can run as code.
@@ -29,6 +29,43 @@ const H = {
   angle: (y, x) => { const a = Math.atan2(y, x); return a < 0 ? a + TAU : a; },
 };
 
+export const TOO_MUCH = 'Too much to add up here: fewer terms, or a larger interval size (∫\'s last value)';
+const INTERVALS = 64; // an integral's, with no interval size given
+// How much may be added up at each point, by how many coordinates it's worked out over: a 3D equation has
+// hundreds of thousands of points. Past it there's no value (and `trouble` says why), rather than a page that hangs.
+const MOST = [1e6, 20000, 5000, 600];
+const LOOP = {
+  left: 0,
+  trouble: null,
+  take(n) {
+    if ((this.left -= n) >= 0) return true;
+    this.trouble = TOO_MUCH;
+    return false;
+  },
+  sum(from, to, f) {
+    const a = Math.ceil(from - 1e-9);
+    const n = Math.floor(to + 1e-9) - a + 1;
+    if (Number.isNaN(n)) return NaN;
+    if (n <= 0) return 0;
+    if (!this.take(n)) return NaN;
+    let s = 0;
+    for (let i = 0; i < n; i++) { s += f(a + i); if (this.left < 0) return NaN; }
+    return s;
+  },
+  // (two points in each interval, Gauss–Legendre's: exact for cubics, and never at the ends, where sin(s)/s has no value)
+  int(from, to, size, f) {
+    if (size <= 0) { this.trouble = 'The interval size must be more than 0'; return NaN; }
+    const n = size === undefined ? INTERVALS : Math.max(1, Math.ceil(Math.abs(to - from) / size - 1e-9));
+    if (Number.isNaN(n)) return NaN;
+    if (!this.take(2 * n)) return NaN;
+    const w = (to - from) / n;
+    const d = w / Math.sqrt(12);
+    let s = 0;
+    for (let i = 0; i < n; i++) { const m = from + (i + 0.5) * w; s += f(m - d) + f(m + d); if (this.left < 0) return NaN; }
+    return (s * w) / 2;
+  },
+};
+
 const MATH = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', 'exp', 'log2', 'sqrt', 'cbrt', 'abs', 'sign', 'floor', 'ceil', 'round', 'min', 'max', 'atan2']);
 const OPS = { '=': '===', '<': '<', '>': '>', '<=': '<=', '>=': '>=' };
 
@@ -57,6 +94,12 @@ export function realSource(n, names) {
     }
     case 'cmp': return `(${n.ops.map((o, i) => `${go(n.xs[i])}${OPS[o]}${go(n.xs[i + 1])}`).join('&&')}?1:0)`;
     case 'call': {
+      if (n.v !== undefined) {
+        const own = `b_${Object.keys(names).length}`;
+        const [from, to, body, size] = n.args;
+        const f = `(${own})=>${realSource(body, { ...names, [n.v]: own })}`;
+        return n.f === 'sum' ? `H.sum(${go(from)},${go(to)},${f})` : `H.int(${go(from)},${go(to)},${size ? go(size) : 'undefined'},${f})`;
+      }
       const a = n.args.map(go);
       if (MATH.has(n.f)) return `Math.${n.f}(${a})`;
       switch (n.f) {
@@ -79,11 +122,19 @@ export function realSource(n, names) {
 /**
  * → (…args) => number. `args`: the parameter names; `names`: what each variable reads, by default itself
  * (for a parameter) or its slot in `values` (from `slots`: name → index).
+ * With a sum or an integral in it, the function's `trouble(...args)` is why it can't be worked out there, or null;
+ * `over`: how many coordinates it's worked out over.
  */
-export function compileReal(tree, { args = [], names = {}, slots, values }) {
+export function compileReal(tree, { args = [], names = {}, slots, values, over = 0 }) {
   const all = {};
   for (const [n, i] of slots) all[n] = `V[${i}]`;
   for (const a of args) all[a] = a;
   Object.assign(all, names);
-  return new Function('H', 'V', `"use strict";return (${args.join(',')})=>${realSource(tree, all)}`)(H, values);
+  const make = (h) => new Function('H', 'V', `"use strict";return (${args.join(',')})=>${realSource(tree, all)}`)(h, values);
+  if (!loops(tree)) return make(H);
+  const h = { ...H, ...LOOP };
+  const f = make(h);
+  const run = (...a) => { h.left = MOST[over]; return f(...a); };
+  run.trouble = (...a) => { h.trouble = null; run(...a); return h.trouble; };
+  return run;
 }

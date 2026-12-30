@@ -193,7 +193,7 @@ export class Fill extends THREE.Mesh {
  * Flat, or raised to |w|, re w or im w.
  */
 export class Domain extends THREE.Mesh {
-  constructor({ glsl, uniforms: names }) {
+  constructor({ glsl, before, start, uniforms: names }) {
     const size = Math.max(1, names.length);
     super(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
@@ -205,7 +205,7 @@ export class Domain extends THREE.Mesh {
 uniform float uV[${size}]; uniform vec2 uCenter, uSpan; uniform vec3 uHalf; uniform int uHeight; uniform float uOz, uKz;
 varying vec2 vZ; varying vec3 vP; varying vec3 vView;
 ${GLSL_LIB}
-vec2 f(vec2 z) { return ${glsl}; }
+${before}vec2 f(vec2 z) { ${start} return ${glsl}; }
 void main() {
   vZ = uCenter + position.xy * uSpan;
   vP = vec3(position.xy * uHalf.xy, 0.0);
@@ -223,7 +223,7 @@ void main() {
 uniform float uV[${size}]; uniform vec3 uHalf; uniform int uHeight; uniform float uContours;
 varying vec2 vZ; varying vec3 vP; varying vec3 vView;
 ${GLSL_LIB}
-vec2 f(vec2 z) { return ${glsl}; }
+${before}vec2 f(vec2 z) { ${start} return ${glsl}; }
 void main() {
   if (uHeight > 0 && abs(vP.z) > uHalf.z * 1.0001) discard;
   vec2 w = f(vZ);

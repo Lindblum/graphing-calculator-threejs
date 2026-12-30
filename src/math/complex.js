@@ -1,4 +1,5 @@
-import { CONSTANTS, MathError } from './parse.js';
+import { CONSTANTS, MathError, loops } from './parse.js';
+import { TOO_MUCH } from './real.js';
 
 // Syntax tree → complex functions: closures over [re, im] in JavaScript, and GLSL for the shaders.
 // Both take the principal branches.
@@ -75,9 +76,24 @@ const BIN = { '+': add, '-': sub, '*': mul, '/': div, '^': pow };
 const CMP = { '=': (a, b) => a === b, '<': (a, b) => a < b, '>': (a, b) => a > b, '<=': (a, b) => a <= b, '>=': (a, b) => a >= b };
 const isPlainAtan2 = (n) => n.f === 'atan' && n.args.length === 2;
 
-/** → (env) => [re, im]; `env`: name → [re, im] of the coordinates, `slots`, `values` the variables. */
+const MOST = 250; // a sum's terms at each point (the GPU works them out for every pixel)
+
+/**
+ * → (env) => [re, im]; `env`: name → [re, im] of the coordinates, `slots`, `values` the variables.
+ * With a sum in it, the function's `trouble(env)` is why it can't be worked out there, or null.
+ */
 export function compileComplex(n, { slots, values }) {
-  const go = (m) => compileComplex(m, { slots, values });
+  const run = { left: 0, trouble: null };
+  const f = closure(n, { slots, values, run });
+  if (!loops(n)) return f;
+  const go = (env) => { run.left = MOST; return f(env); };
+  go.trouble = (env) => { run.trouble = null; go(env); return run.trouble; };
+  return go;
+}
+
+function closure(n, all) {
+  const { slots, values, run } = all;
+  const go = (m) => closure(m, all);
   switch (n.k) {
     case 'num': { const c = [n.v, 0]; return () => c; }
     case 'var': {
@@ -99,7 +115,24 @@ export function compileComplex(n, { slots, values }) {
       return (e) => { const v = xs.map((x) => x(e)[0]); return [n.ops.every((o, i) => CMP[o](v[i], v[i + 1])) ? 1 : 0, 0]; };
     }
     case 'call': {
+      if (n.f === 'int') throw new MathError('∫ is for the other graph types, not Complex');
       const args = n.args.map(go);
+      if (n.f === 'sum') {
+        const [from, to, body] = args;
+        return (e) => {
+          const a = Math.ceil(from(e)[0] - 1e-4);
+          const b = Math.floor(to(e)[0] + 1e-4);
+          const was = e[n.v];
+          let s = [0, 0];
+          for (let k = a; k <= b; k++) {
+            if (--run.left < 0) { run.trouble = TOO_MUCH; s = [NaN, NaN]; break; }
+            e[n.v] = [k, 0];
+            s = add(s, body(e));
+          }
+          e[n.v] = was;
+          return s;
+        };
+      }
       if (n.f === 'if') return (e) => (args[0](e)[0] ? args[1](e) : args[2](e));
       const f = isPlainAtan2(n) ? FN.atan2 : FN[n.f];
       if (args.length === 1) { const [a] = args; return (e) => f(a(e)); }
@@ -110,7 +143,7 @@ export function compileComplex(n, { slots, values }) {
 }
 
 const REAL_CALLS = new Set(['abs', 're', 'im', 'arg', 'min', 'max', 'mod', 'atan2']);
-const REAL_IF_ARGS = new Set(['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'atan', 'sinh', 'cosh', 'tanh', 'asinh', 'exp', 'sign', 'floor', 'ceil', 'round', 'gamma', 'conj', 'sqrt', 'ln', 'log', 'log2', 'cbrt', 'if']);
+const REAL_IF_ARGS = new Set(['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'atan', 'sinh', 'cosh', 'tanh', 'asinh', 'exp', 'sign', 'floor', 'ceil', 'round', 'gamma', 'conj', 'sqrt', 'ln', 'log', 'log2', 'cbrt', 'if', 'sum', 'int']);
 /** Whether the tree's value is a real number (reals under a root or logarithm taken as positive). */
 export function isReal(n) {
   switch (n.k) {
@@ -189,9 +222,18 @@ const integer = (n) => {
   return Number.isInteger(v) && Math.abs(v) <= 64 ? v : null;
 };
 
-/** → a GLSL vec2 expression of `vec2 z`; `uniforms`: a list the variables used are added to, read as uV[i]. */
-export function glslSource(n, uniforms) {
-  const go = (m) => glslSource(m, uniforms);
+/** What GLSL needs before a function made of `lib` (glslSource's). */
+export const glslBefore = (lib) => (lib.length ? `int termsLeft;\n${lib.join('\n')}\n` : '');
+/** The start of that function's body. */
+export const glslStart = (lib) => (lib.length ? `termsLeft = ${MOST};` : '');
+const letter = (v) => `b${v.slice(1)}`; // (a sum's, as expand() names it: #1)
+
+/**
+ * → a GLSL vec2 expression of `vec2 z`; `uniforms`: a list the variables used are added to, read as uV[i];
+ * `lib`: a list the functions it calls are added to, one for each sum. `inside`: the letters of the sums it's in.
+ */
+export function glslSource(n, uniforms, lib = [], inside = []) {
+  const go = (m) => glslSource(m, uniforms, lib, inside);
   switch (n.k) {
     case 'num': return `vec2(${float(n.v)},0.0)`;
     case 'var': {
@@ -199,6 +241,7 @@ export function glslSource(n, uniforms) {
       if (n.n === 'x') return 'vec2(z.x,0.0)';
       if (n.n === 'y') return 'vec2(z.y,0.0)';
       if (n.n === 'i') return 'vec2(0.0,1.0)';
+      if (inside.includes(n.n)) return letter(n.n);
       if (Object.hasOwn(CONSTANTS, n.n)) return `vec2(${float(CONSTANTS[n.n])},0.0)`;
       let i = uniforms.indexOf(n.n);
       if (i < 0) i = uniforms.push(n.n) - 1;
@@ -212,6 +255,24 @@ export function glslSource(n, uniforms) {
     }
     case 'cmp': return `vec2((${n.ops.map((o, i) => `${go(n.xs[i])}.x${o === '=' ? '==' : o}${go(n.xs[i + 1])}.x`).join('&&')})?1.0:0.0,0.0)`;
     case 'call': {
+      if (n.f === 'sum') {
+        const [from, to] = n.args.slice(0, 2).map(go);
+        const own = letter(n.v);
+        const body = glslSource(n.args[2], uniforms, lib, [...inside, n.v]);
+        const f = `vec2 sum_${own}(${['z', ...inside.map(letter)].map((x) => `vec2 ${x}`).join(', ')}) {
+  vec2 s = vec2(0.0);
+  float a = ceil(${from}.x - 1e-4), b = floor(${to}.x + 1e-4);
+  for (int i = 0; i <= ${MOST}; i++) {
+    vec2 ${own} = vec2(a + float(i), 0.0);
+    if (${own}.x > b) break;
+    if (--termsLeft < 0) return vec2(uintBitsToFloat(0x7fc00000u));
+    s += ${body};
+  }
+  return s;
+}`;
+        if (!lib.includes(f)) lib.push(f);
+        return `sum_${own}(${['z', ...inside.map(letter)].join(', ')})`;
+      }
       const a = n.args.map(go);
       if (n.f === 'atan2' || isPlainAtan2(n)) return `vec2(atan(${a[0]}.x,${a[1]}.x),0.0)`;
       if (DIRECT.has(n.f)) return `c${n.f}(${a})`;

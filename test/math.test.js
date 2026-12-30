@@ -71,6 +71,40 @@ test('complex', () => {
   assert.equal(run('complex', 'z = e^(i u)').plot.kind, 'curve'); assert.match(run('complex', 'a z^2').plot.glsl, /uV\[0\]/);
 });
 
+test('sums', () => {
+  near(evaluate('sum(k,1,5,k^2)'), 55); near(evaluate('Σ(k,1,0,k)'), 0); near(evaluate('2∑(k, 1, 3, sum(j, 1, k, j))'), 20); near(evaluate('sum(k,1,2,k)^2'), 9);
+  const square = (x) => [1, 3, 5, 7].reduce((s, k) => s + Math.sin(k * x) / k, 0) * 8 / Math.PI;
+  for (const x of [-2, 0.3, 1, 4]) near(y('y = 8/π Σ(k, 1, 4, sin((2k − 1)x)/(2k − 1))', x), square(x));
+  near(y('sum(k, 1, a, k x)', 2), 12); // (a = 3)
+  assert.deepEqual(run('planar', 'y = sum(k,1,n,k x)').missing, ['n']); assert.deepEqual([...run('planar', 'y = sum(a,1,3,a x)').deps], []);
+  // f(k) with a k of its own outside: not the sum's
+  const r = analyze({ mode: 'planar', items: ['f(q) = sum(k, 1, 3, k q)', 'y = f(k) + x'].map((text, id) => ({ id, text })), slots: new Map([['t', 0], ['k', 1]]), values: [0, 10] });
+  const o = []; r.get(1).plot.at(1, 0, o); near(o[1], 61);
+  for (const s of ['sum(k,1,5)', 'sum 3', 'sum(2,1,5,k)', 'sum(pi,1,5,k)', 'sum(k,1,2,3,4)']) assert.ok(run('planar', s).error, s);
+  assert.match(run('planar', 'y = sum(k,1,30000,x)').error, /Too much/); assert.match(run('planar', 'y = sum(k,1,inf,x/k)').error, /Too much/);
+  assert.match(run('space', 'x^2+y^2+z^2 = sum(k,1,900,k)').error, /Too much/);
+});
+test('integrals, and their interval size', () => {
+  near(evaluate('int(s,0,1,s^2)'), 1 / 3); near(evaluate('∫(s, 1, 0, s²)'), -1 / 3); near(evaluate('int(s,2,2,s)'), 0);
+  for (const x of [-2, 0.5, 3]) { near(y('int(s,0,x,cos s)', x), Math.sin(x), 1e-6); near(y('int(x,0,x,cos x, 0.05)', x), Math.sin(x), 1e-6); }
+  const off = (h) => Math.abs(y(`int(s,0,x,cos(s^2),${h})`, 4) - y('int(s,0,x,cos(s^2),0.001)', 4));
+  assert.ok(off(0.05) < off(0.5) && off(0.5) < off(2)); near(y('int(s,0,x,sin(s)/s)', 1), 0.946083070367183, 1e-6);
+  near(evaluate('int(s,0,1,int(r,0,s,r))'), 1 / 6, 1e-6);
+  assert.match(run('planar', 'int(s,0,x,s,0)').error, /more than 0/); assert.match(run('planar', 'int(s,0,x,s,0.00001)').error, /interval size/);
+  assert.match(run('complex', 'int(s,0,1,s z)').error, /Complex/);
+});
+test('a slider that makes a sum too long says so, and takes it back', () => {
+  const v = [0, 5];
+  const r = analyze({ mode: 'planar', items: [{ id: 0, text: 'sum(k,1,n,x)' }], slots: new Map([['t', 0], ['n', 1]]), values: v }).get(0);
+  assert.equal(r.error, undefined); v[1] = 1e5; r.check(); assert.match(r.error, /Too much/); v[1] = 5; r.check(); assert.equal(r.error, undefined);
+});
+test('sums in Complex', () => {
+  const { plot, error } = run('complex', 'sum(k,0,20,z^k/k!)'); assert.equal(error, undefined);
+  const [re, im] = plot.f(0.5, 1); near(re, Math.exp(0.5) * Math.cos(1), 1e-9); near(im, Math.exp(0.5) * Math.sin(1), 1e-9);
+  assert.match(plot.before, /vec2 sum_b1\(vec2 z\)/); assert.match(run('complex', 'sum(i,1,3,z)').error, /already means/);
+  assert.match(run('complex', 'sum(k,1,900,z)').error, /Too much/);
+});
+
 test('formulas: variables worked out from the rest', () => {
   const go = (formulas, lines, mode = 'space') => analyze({ mode, items: lines.map((text, id) => ({ id, text })), formulas: Object.entries(formulas).map(([name, text]) => ({ id: name, name, text })), slots, values });
   const z = (r, x, y) => { const o = []; r.get(0).plot.at(x, y, values[0], o); return o[2]; };

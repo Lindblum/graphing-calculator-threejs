@@ -166,7 +166,7 @@ function settingsById(state, env) {
     slider('lineWidth', 'Line Width', 'width', (v) => `${v} px`),
     toggle('grid', 'Grid', 'grid'),
     toggle('minor', 'Minor Grid', 'grid', state.grid ? 'The finer lines between, in flat graphs' : 'Turn Grid on first', { disabled: !state.grid, ...only(!env.solid, 'Needs a flat graph: this one is 3D') }),
-    toggle('labels', 'Numbers', 'labels', "The axes' numbers and names"),
+    toggle('labels', 'Numbers', 'labels', "The axes' numbers and names, and the coordinates of points and of what's pointed at"),
     { id: 'surface', label: `Surface Color: ${SURFACES[state.surface]}`, icon: 'surface', dropdown: pick('surface', Object.entries(SURFACES).map(([value, label]) => ({ value, label })), state.surface), ...onSurfaces },
     slider('opacity', 'Surface Opacity', 'opacity', (v) => `${v}%`, onSurfaces),
     toggle('mesh', 'Surface Grid', 'surface', "The axes' steps drawn on surfaces", onSurfaces),

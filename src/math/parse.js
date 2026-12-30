@@ -1,6 +1,7 @@
 // Text → syntax tree. Nodes:
 //   { k: 'num', v }  { k: 'var', n }  { k: 'neg', a }  { k: 'bin', o: '+-*/^', a, b }
-//   { k: 'call', f, args }  { k: 'cmp', ops: ['<'…], xs: [a, b…] }  { k: 'tuple', xs }
+//   { k: 'call', f, args }  { k: 'call', f: 'sum' or 'int', v: its letter, args: [from, to, body, (int's interval size)] }
+//   { k: 'cmp', ops: ['<'…], xs: [a, b…] }  { k: 'tuple', xs }
 
 export class MathError extends Error {}
 const fail = (msg) => { throw new MathError(msg); };
@@ -15,12 +16,18 @@ export const FUNCTIONS = {
   exp: [1, 1], ln: [1, 1], log: [1, 2], log2: [1, 1], sqrt: [1, 1], cbrt: [1, 1],
   abs: [1, 1], sign: [1, 1], floor: [1, 1], ceil: [1, 1], round: [1, 1],
   min: [2, 8], max: [2, 8], mod: [2, 2], gamma: [1, 1], if: [3, 3],
+  sum: [4, 4], int: [4, 5],
+};
+// The ones with a letter of their own, which counts or runs from one value to another: what they need
+const LOOPS = {
+  sum: 'Σ needs a letter, from, to, and what to add: Σ(k, 1, 5, k²)',
+  int: '∫ needs a letter, from, to, and what to integrate: ∫(s, 0, x, s²), then an interval size if you like',
 };
 export const COMPLEX_FUNCTIONS = { re: [1, 1], im: [1, 1], arg: [1, 1], conj: [1, 1] };
 const ALIASES = { arcsin: 'asin', arccos: 'acos', arctan: 'atan' };
 
 const SYMBOLS = {
-  θ: ' theta ', ϑ: ' theta ', φ: ' phi ', ϕ: ' phi ', π: ' pi ', ρ: ' rho ', τ: ' tau ', '∞': ' inf ', '√': ' sqrt ',
+  θ: ' theta ', ϑ: ' theta ', φ: ' phi ', ϕ: ' phi ', π: ' pi ', ρ: ' rho ', τ: ' tau ', '∞': ' inf ', '√': ' sqrt ', Σ: ' sum ', '∑': ' sum ', '∫': ' int ',
   '·': '*', '×': '*', '÷': '/', '−': '-', '–': '-', '≤': '<=', '≥': '>=', '²': '^2', '³': '^3', '⁴': '^4', '⁵': '^5',
   '[': '(', ']': ')',
 };
@@ -151,8 +158,15 @@ export function parse(text, { known = new Set(), userFunctions = {}, complex = f
       let a = power();
       while (startsFactor() && peek() !== 'fn') a = bin('*', a, power());
       args = [minus ? { k: 'neg', a } : a];
-    } else fail(`${name} needs ( )`);
+    } else fail(LOOPS[name] ?? `${name} needs ( )`);
     const [min, max] = functions[name];
+    if (LOOPS[name]) {
+      const [letter, ...rest] = args;
+      if (args.length < min || args.length > max || letter.k !== 'var') fail(LOOPS[name]);
+      if (Object.hasOwn(CONSTANTS, letter.n) || (complex && letter.n === 'i')) fail(`${letter.n} already means something: use another letter`);
+      const node = { k: 'call', f: name, v: letter.n, args: rest };
+      return exponent ? bin('^', node, exponent) : node;
+    }
     if (args.length < min || args.length > max) fail(`${name} takes ${min === max ? min : `${min}–${max}`} value${max === 1 ? '' : 's'}`);
     const node = { k: 'call', f: ALIASES[name] ?? name, args };
     return exponent ? bin('^', node, exponent) : node;
@@ -176,23 +190,39 @@ export function map(n, fn) {
   }
 }
 
-/** Every variable name in the tree. */
+/** Every variable name in the tree (not a sum's or an integral's own letter). */
 export function names(n, into = new Set()) {
+  if (n.v !== undefined && n.k === 'call') {
+    const inside = names(n.args[2]);
+    inside.delete(n.v);
+    for (const x of inside) into.add(x);
+    n.args.forEach((x, i) => { if (i !== 2) names(x, into); });
+    return into;
+  }
   if (n.k === 'var') into.add(n.n);
   for (const c of children(n)) names(c, into);
   return into;
 }
 
+/** Whether there's a sum or an integral in the tree. */
+export const loops = (n) => (n.k === 'call' && n.v !== undefined) || children(n).some(loops);
+
 const MAX_NODES = 20000;
 /** The user's functions and constants written out in full. `functions`: { f: { params, body } }, `constants`: { k: tree }. */
 export function expand(tree, functions, constants) {
   let count = 0;
+  let letters = 0;
   const go = (n, args, depth) => {
     if (depth > 40) fail('Defined in terms of itself');
     if (++count > MAX_NODES) fail('Too long once written out');
     if (n.k === 'var') {
       if (args && Object.hasOwn(args, n.n)) return args[n.n];
       return Object.hasOwn(constants, n.n) ? go(constants[n.n], null, depth + 1) : n;
+    }
+    if (n.k === 'call' && n.v !== undefined) {
+      // (its letter gets a name nothing typed can have, so what's put in for f(x)'s x keeps its own k)
+      const v = `#${++letters}`;
+      return { ...n, v, args: n.args.map((x, i) => go(x, i === 2 ? { ...args, [n.v]: variable(v) } : args, depth)) };
     }
     if (n.k === 'call') {
       const xs = n.args.map((x) => go(x, args, depth));

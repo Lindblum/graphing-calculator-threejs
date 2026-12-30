@@ -4,7 +4,6 @@ import bulb from 'lineicons/assets/svgs/regular/bulb-2.svg?raw';
 import calculator from 'lineicons/assets/svgs/regular/calculator-1.svg?raw';
 import camera from 'lineicons/assets/svgs/regular/camera-1.svg?raw';
 import eye from 'lineicons/assets/svgs/regular/eye.svg?raw';
-import file from 'lineicons/assets/svgs/regular/file-multiple.svg?raw';
 import box from 'lineicons/assets/svgs/regular/box-closed.svg?raw';
 import hourglass from 'lineicons/assets/svgs/regular/hourglass.svg?raw';
 import ruler from 'lineicons/assets/svgs/regular/ruler-1.svg?raw';
@@ -199,7 +198,8 @@ const inputXR = drawn(
 );
 
 // --- calculator-threejs's own, drawn to match (24 grid, 1.5 strokes) ---
-const draw = (body) => `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+// (the xmlns matters: XR's panels load them as images, which don't show without it)
+const draw = (body) => `<svg xmlns="http://www.w3.org/2000/svg" width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 const ICONS = {
   ...cameraIcons, // (Camera Tracking's: eye/icons.js)
@@ -215,7 +215,7 @@ const ICONS = {
   shown: recolour(eye), // (not eyeOn / eyeOff: those are Head Turning's)
   bulb: recolour(bulb),
   calculator: recolour(calculator),
-  file: recolour(file),
+  file: drawn('M7.05 4.16h7.01l3.31 3.3v12.38H7.05ZM14.06 4.16v3.3h3.31M9.11 12.41h6.19M9.11 15.72h6.19'), // (physics-sandbox-threejs's)
   saveImage: recolour(camera),
   save3D: recolour(box),
   ranges: recolour(ruler),

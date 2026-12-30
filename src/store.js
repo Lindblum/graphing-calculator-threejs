@@ -101,7 +101,7 @@ function derive() {
   state.vars.forEach((v, i) => { values[i] = v.value; });
   const { items, formulas, system } = current();
   const key = JSON.stringify([state.mode, system, items.map((x) => [x.id, x.text]), formulas, state.vars.map((v) => v.name)]);
-  if (key === analyzed) return;
+  if (key === analyzed) { for (const r of results.values()) r.check?.(); return; } // (a slider can make a sum too long)
   analyzed = key;
   results = analyze({ mode: state.mode, system, items, formulas, slots: new Map(state.vars.map((v, i) => [v.name, i])), values });
 }
