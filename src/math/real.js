@@ -1,0 +1,89 @@
+import { CONSTANTS, MathError } from './parse.js';
+
+// Syntax tree → a JavaScript function of real numbers. The source is built only from the tree's
+// own node kinds (never from the typed text), so nothing typed can run as code.
+
+// Lanczos
+const G = [676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+export function gamma(x) {
+  if (Number.isInteger(x)) {
+    if (x <= 0) return NaN;
+    if (x < 24) { let r = 1; for (let i = 2; i < x; i++) r *= i; return r; }
+  }
+  if (x < 0.5) return Math.PI / (Math.sin(Math.PI * x) * gamma(1 - x));
+  const y = x - 1;
+  let a = 0.99999999999980993;
+  for (let i = 0; i < 8; i++) a += G[i] / (y + i + 1);
+  const t = y + 7.5;
+  return Math.sqrt(2 * Math.PI) * t ** (y + 0.5) * Math.exp(-t) * a;
+}
+
+const TAU = 2 * Math.PI;
+const H = {
+  gamma,
+  mod: (a, b) => a - b * Math.floor(a / b),
+  logb: (a, b) => Math.log(a) / Math.log(b),
+  /** x^(p/q), q odd: real for negative x too */
+  root: (x, p, q) => (x >= 0 ? x ** (p / q) : (p % 2 ? -1 : 1) * (-x) ** (p / q)),
+  /** the angle of (x, y), 0 to 2π */
+  angle: (y, x) => { const a = Math.atan2(y, x); return a < 0 ? a + TAU : a; },
+};
+
+const MATH = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', 'exp', 'log2', 'sqrt', 'cbrt', 'abs', 'sign', 'floor', 'ceil', 'round', 'min', 'max', 'atan2']);
+const OPS = { '=': '===', '<': '<', '>': '>', '<=': '<=', '>=': '>=' };
+
+const literal = (n) => (n.k === 'num' ? n.v : n.k === 'neg' && n.a.k === 'num' ? -n.a.v : null);
+
+/** `names`: variable name → its JavaScript source. */
+export function realSource(n, names) {
+  const go = (m) => realSource(m, names);
+  switch (n.k) {
+    case 'num': return Number.isFinite(n.v) ? `(${n.v})` : 'Infinity';
+    case 'var':
+      if (Object.hasOwn(names, n.n)) return names[n.n];
+      if (Object.hasOwn(CONSTANTS, n.n)) return `(${CONSTANTS[n.n]})`;
+      throw new MathError(`${n.n} has no value`);
+    case 'neg': return `(-${go(n.a)})`;
+    case 'bin': {
+      if (n.o !== '^') return `(${go(n.a)}${n.o}${go(n.b)})`;
+      const v = literal(n.b);
+      if (v === 2 && n.a.k === 'var') return `(${go(n.a)}*${go(n.a)})`;
+      if (n.b.k === 'bin' && n.b.o === '/') {
+        const p = literal(n.b.a);
+        const q = literal(n.b.b);
+        if (Number.isInteger(p) && Number.isInteger(q) && Math.abs(q) % 2 === 1) return `H.root(${go(n.a)},${p},${q})`;
+      }
+      return `Math.pow(${go(n.a)},${go(n.b)})`;
+    }
+    case 'cmp': return `(${n.ops.map((o, i) => `${go(n.xs[i])}${OPS[o]}${go(n.xs[i + 1])}`).join('&&')}?1:0)`;
+    case 'call': {
+      const a = n.args.map(go);
+      if (MATH.has(n.f)) return `Math.${n.f}(${a})`;
+      switch (n.f) {
+        case 'atan': return a.length === 2 ? `Math.atan2(${a})` : `Math.atan(${a})`;
+        case 'sec': return `(1/Math.cos(${a}))`;
+        case 'csc': return `(1/Math.sin(${a}))`;
+        case 'cot': return `(1/Math.tan(${a}))`;
+        case 'ln': return `Math.log(${a})`;
+        case 'log': return a.length === 2 ? `H.logb(${a})` : `Math.log10(${a})`;
+        case 'mod': case 'gamma': return `H.${n.f}(${a})`;
+        case 'if': return `(${a[0]}?${a[1]}:${a[2]})`;
+        default: throw new MathError(`${n.f} needs the Complex mode`);
+      }
+    }
+    case 'tuple': throw new MathError('A point can\'t be used as a number');
+    default: throw new MathError('Can\'t compute this');
+  }
+}
+
+/**
+ * → (…args) => number. `args`: the parameter names; `names`: what each variable reads, by default itself
+ * (for a parameter) or its slot in `values` (from `slots`: name → index).
+ */
+export function compileReal(tree, { args = [], names = {}, slots, values }) {
+  const all = {};
+  for (const [n, i] of slots) all[n] = `V[${i}]`;
+  for (const a of args) all[a] = a;
+  Object.assign(all, names);
+  return new Function('H', 'V', `"use strict";return (${args.join(',')})=>${realSource(tree, all)}`)(H, values);
+}
